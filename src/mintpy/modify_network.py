@@ -11,6 +11,7 @@ from matplotlib import dates as mdates, pyplot as plt
 
 from mintpy.objects import ifgramStack
 from mintpy.utils import network as pnet, plot as pp, ptime, utils as ut
+import os # added 20261008
 
 
 ###########################  Sub Function  #############################
@@ -200,7 +201,23 @@ def get_date12_to_drop(inps):
             print(f'{ifg_idx} : {date12}')
 
     # excludeDate12
+    # --- EXISTING CODE ---
     if inps.excludeDate12:
+        # --- Patch 20261008 ---
+        exclude_list = []
+        for item in inps.excludeDate12:
+            # If it's a file path on disk, read its contents line-by-line
+            if os.path.isfile(item):
+                with open(item, 'r') as f:
+                    lines = [line.strip() for line in f if line.strip() and not line.startswith('#')]
+                    exclude_list.extend(lines)
+            else:
+                # If it's a pair string (e.g. 20260514_20260607), keep as-is
+                exclude_list.append(item) 
+    
+        inps.excludeDate12 = exclude_list
+        # --- End Patch 20261008 ---
+            
         tempList = [i for i in inps.excludeDate12 if i in date12ListAll]
         date12_to_drop += tempList
         print('--------------------------------------------------')
