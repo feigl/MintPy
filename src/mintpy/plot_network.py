@@ -2,6 +2,7 @@
 # Program is part of MintPy                                #
 # Copyright (c) 2013, Zhang Yunjun, Heresh Fattahi         #
 # Author: Zhang Yunjun, Heresh Fattahi, 2013               #
+# updated 2026/11/23 Kurt Feigl
 ############################################################
 
 
@@ -13,6 +14,10 @@ from matplotlib import pyplot as plt
 
 from mintpy.objects import ifgramStack
 from mintpy.utils import plot as pp, readfile, utils as ut
+
+# needed for connected_components to check network connectivity
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 
 # suppress UserWarning from matplotlib
 warnings.filterwarnings("ignore", category=UserWarning, module="matplotlib")
@@ -135,6 +140,34 @@ def check_colormap(inps):
 
     return inps
 
+def count_network_trees(date_list, date12_list, date12_list_drop=None):
+    """Count connected components (trees) in the kept interferogram network."""
+    drop_set = set(date12_list_drop) if date12_list_drop else set()
+    kept_pairs = [p for p in date12_list if p not in drop_set]
+
+    dates = sorted(set(date_list))
+    if not dates:
+        return 0, []
+
+    idx = {d: i for i, d in enumerate(dates)}
+    rows, cols = [], []
+    for pair in kept_pairs:
+        d1, d2 = pair.split('_')
+        if d1 in idx and d2 in idx:
+            rows.append(idx[d1])
+            cols.append(idx[d2])
+
+    adj = csr_matrix(
+        (np.ones(len(rows), dtype=int), (rows, cols)),
+        shape=(len(dates), len(dates)),
+    )
+    n_trees, labels = connected_components(adj, directed=False)
+
+    comp_dates = [
+        [dates[i] for i, lbl in enumerate(labels) if lbl == c]
+        for c in range(n_trees)
+    ]
+    return int(n_trees), comp_dates
 
 ########################################################################
 def plot_network(inps):
@@ -230,7 +263,7 @@ def plot_network(inps):
             fig.savefig(fig_names[2], **kwargs)
             print(f'save figure to {fig_names[2]}')
 
-    # Fig 4 - Interferogram Network
+        # Fig 4 - Interferogram Network
     fig, ax = plt.subplots(figsize=inps.fig_size)
     ax = pp.plot_network(
         ax,
@@ -240,6 +273,29 @@ def plot_network(inps):
         vars(inps),
         inps.date12List_drop,
     )
+
+    # Count connected components (trees) in the kept network
+    n_trees, comp_dates = count_network_trees(
+        inps.dateList,
+        inps.date12List,
+        date12_list_drop=inps.date12List_drop,
+    )
+    n_kept = len(inps.date12List) - len(inps.date12List_drop or [])
+    tree_word = "tree" if n_trees == 1 else "trees"
+    subtitle = f"Connected components: {n_trees} {tree_word} ({n_kept} kept pairs, {len(inps.dateList)} epochs)"
+    print(subtitle)
+    if n_trees > 1:
+        for i, c_dates in enumerate(comp_dates, start=1):
+            print(f"  Tree {i}: {len(c_dates)} epochs ({c_dates[0]} -> {c_dates[-1]})")
+
+    # Append subtitle cleanly to existing axes title so bbox_inches='tight' includes it
+    existing_title = ax.get_title()
+    if existing_title:
+        ax.set_title(f"{existing_title}\n{subtitle}", fontsize=inps.fontsize)
+    else:
+        ax.set_title(subtitle, fontsize=inps.fontsize)           
+    
+    
     if inps.save_fig:
         fig.savefig(fig_names[3], **kwargs)
         print(f'save figure to {fig_names[3]}')

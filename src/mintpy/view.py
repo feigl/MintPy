@@ -5,6 +5,11 @@
 ############################################################
 # Recommend import:
 #   from mintpy.view import prep_slice, plot_slice, viewer
+#
+# Modified to:
+#   1. Support wrappedPhase / wrapPhase datasets cleanly (distinguishing wrapPhase from unwrapPhase).
+#   2. Support Southern Hemisphere UTM zones (e.g., 19S) in cartopy.
+#   3. Allow --lalo-label for UTM projections with superscripted 000 meter labels (e.g., 500^{000} m).
 
 
 import datetime as dt
@@ -16,6 +21,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="matplotlib")
 import numpy as np
 from cartopy import crs as ccrs
 from matplotlib import pyplot as plt
+from matplotlib.ticker import FuncFormatter, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from mintpy import subset, version
@@ -27,6 +33,22 @@ from mintpy.objects import (
     ifgramStack,
 )
 from mintpy.utils import plot as pp, ptime, readfile, utils as ut
+
+
+
+def _set_pi_cbar_ticks(cbar, inps):
+    """Label colorbar ticks with -pi, 0, pi when displaying wrapped phase."""
+    if cbar is None or not inps.vlim:
+        return
+    dset_prefix = inps.dset[0].split('-')[0] if getattr(inps, 'dset', None) else ''
+    is_wrapped = (
+        inps.wrap
+        or dset_prefix == 'wrapPhase'
+        or (abs(inps.vlim[0] + np.pi) < 0.05 and abs(inps.vlim[1] - np.pi) < 0.05)
+    )
+    if is_wrapped:
+        cbar.set_ticks([-np.pi, 0, np.pi])
+        cbar.set_ticklabels([r'$-\pi$', '0', r'$\pi$'])
 
 
 ##################################################################################################
@@ -135,11 +157,14 @@ def update_inps_with_file_metadata(inps, metadata):
 
     # Min / Max - Display
     if not inps.vlim:
+        dset_prefix = inps.dset[0].split('-')[0]
         if (any(i in inps.key.lower() for i in ['coherence', '.cor'])
-                or (inps.key == 'ifgramStack' and inps.dset[0].split('-')[0] in ['coherence'])
+                or (inps.key == 'ifgramStack' and dset_prefix in ['coherence'])
                 or inps.dset[0] == 'cmask'):
             inps.vlim = [0.0, 1.0]
-        elif inps.key in ['.int'] or inps.wrap:
+        elif (inps.key in ['.int']
+              or inps.wrap
+              or (inps.key == 'ifgramStack' and dset_prefix == 'wrapPhase')):
             inps.vlim = inps.wrap_range
 
     # Transparency - Alpha
@@ -210,12 +235,17 @@ def check_map_projection(inps, metadata, print_msg=True):
         elif inps.coord_unit.startswith('meter'):
             if 'UTM_ZONE' in metadata.keys():
                 utm_zone = metadata['UTM_ZONE']
-                inps.map_proj_obj = ccrs.UTM(utm_zone)
+                if isinstance(utm_zone, str) and utm_zone[-1].upper() in ('N', 'S'):
+                    inps.map_proj_obj = ccrs.UTM(
+                        int(utm_zone[:-1]),
+                        southern_hemisphere=(utm_zone[-1].upper() == 'S'),
+                    )
+                else:
+                    inps.map_proj_obj = ccrs.UTM(utm_zone)
                 print(msg + f'UTM zone {utm_zone}')
 
-                # check --lalo-label (works for PlateCarree only)
                 if inps.lalo_label:
-                    raise ValueError('--lalo-label is NOT supported for projection: UTM')
+                    print('NOTE: --lalo-label enabled for UTM projection (displaying meters).')
 
             else:
                 print(f'WARNING: Un-recognized coordinate unit: {inps.coord_unit}')
@@ -602,18 +632,46 @@ def plot_slice(ax, data, metadata, inps):
                 linewidth=inps.scalebar_linewidth,
             )
 
-        # Lat Lon labels
+        # Lat Lon / UTM labels
         if inps.lalo_label:
-            pp.draw_lalo_label(
-                ax=ax,
-                geo_box=inps.geo_box,
-                lalo_step=inps.lalo_step,
-                lalo_loc=inps.lalo_loc,
-                lalo_max_num=inps.lalo_max_num,
-                lalo_offset=inps.lalo_offset,
-                font_size=inps.lalo_font_size if inps.lalo_font_size else inps.font_size,
-                projection=inps.map_proj_obj,
-                print_msg=inps.print_msg)
+            if inps.coord_unit.startswith('meter') and isinstance(inps.map_proj_obj, ccrs.UTM):
+                def _utm_fmt(val, pos):
+                    if abs(val) >= 1000 and val % 1000 == 0:
+                        return f'{int(val // 1000)}$^{{000}}$'
+                    return f'{int(round(val))}'
+
+                def _utm_step(span):
+                    for step in (1000, 2000, 5000, 10000, 20000, 50000, 100000):
+                        if span / step <= 6:
+                            return step
+                    return 100000
+
+                x_step = _utm_step(abs(inps.geo_box[2] - inps.geo_box[0]))
+                y_step = _utm_step(abs(inps.geo_box[1] - inps.geo_box[3]))
+
+                fmt = FuncFormatter(_utm_fmt)
+                ax.xaxis.set_major_locator(MultipleLocator(x_step))
+                ax.yaxis.set_major_locator(MultipleLocator(y_step))
+                ax.xaxis.set_major_formatter(fmt)
+                ax.yaxis.set_major_formatter(fmt)
+                ax.tick_params(which='both', direction='in', labelsize=inps.font_size,
+                               left=True, right=False, top=False, bottom=True,
+                               labelleft=True, labelbottom=True)
+                ax.set_xlabel('Easting (m)', fontsize=inps.font_size)
+                ax.set_ylabel('Northing (m)', fontsize=inps.font_size)
+                ax.xaxis.set_visible(True)
+                ax.yaxis.set_visible(True)
+            else:
+                pp.draw_lalo_label(
+                    ax=ax,
+                    geo_box=inps.geo_box,
+                    lalo_step=inps.lalo_step,
+                    lalo_loc=inps.lalo_loc,
+                    lalo_max_num=inps.lalo_max_num,
+                    lalo_offset=inps.lalo_offset,
+                    font_size=inps.lalo_font_size if inps.lalo_font_size else inps.font_size,
+                    projection=inps.map_proj_obj,
+                    print_msg=inps.print_msg)
         else:
             ax.tick_params(which='both', direction='in', labelsize=inps.font_size,
                            left=True, right=True, top=True, bottom=True)
@@ -785,6 +843,7 @@ def plot_slice(ax, data, metadata, inps):
         divider = make_axes_locatable(ax)
         cax = divider.append_axes(inps.cbar_loc, inps.cbar_size, pad=inps.cbar_size, axes_class=plt.Axes)
         inps, cbar = pp.plot_colorbar(inps, im, cax)
+        _set_pi_cbar_ticks(cbar, inps)
 
     # 3.2 Title
     if inps.disp_title:
@@ -876,14 +935,17 @@ def search_dataset_input(all_list, in_list=[], in_num_list=[], search_dset=True)
         tempList = []
         if search_dset:
             for ds in in_list:
-                # style of regular expression
                 if '*' not in ds:
-                    ds = f'*{ds}*'
-                ds = ds.replace('*','.*')
-
-                # search
-                tempList += [e for e in all_list if re.match(ds, e) is not None]
-
+                    # Match exact dataset name or prefix before '-' (so 'wrapPhase' won't match 'unwrapPhase')
+                    matched = [e for e in all_list if e == ds or e.startswith(f'{ds}-')]
+                    if matched:
+                        tempList += matched
+                    else:
+                        pattern = f'.*{ds}.*'
+                        tempList += [e for e in all_list if re.match(pattern, e) is not None]
+                else:
+                    pattern = ds.replace('*', '.*')
+                    tempList += [e for e in all_list if re.match(pattern, e) is not None]
         else:
             tempList += [i for i in in_list if i in all_list]
         tempList = sorted(list(set(tempList)))
@@ -1238,11 +1300,15 @@ def plot_subplot4figure(i, inps, ax, data, metadata):
     1) Plot DEM, data and reference pixel
     2) axes setting: tick, ticklabel, title, axis etc.
     """
+    use_geo = (inps.geo_box is not None
+               and inps.coord_unit.startswith(('deg', 'meter'))
+               and inps.fig_coord == 'geo')
+
     # Plot DEM
     if inps.dem_file:
         pp.plot_dem_background(
             ax=ax,
-            geo_box=None,
+            geo_box=inps.geo_box if use_geo else None,
             dem_shade=inps.dem_shade,
             dem_contour=inps.dem_contour,
             dem_contour_seq=inps.dem_contour_seq,
@@ -1251,22 +1317,31 @@ def plot_subplot4figure(i, inps, ax, data, metadata):
 
     # Plot Data
     vlim = inps.vlim if inps.vlim is not None else [np.nanmin(data), np.nanmax(data)]
-    inps.extent = (inps.pix_box[0]-0.5, inps.pix_box[2]-0.5,
-                   inps.pix_box[3]-0.5, inps.pix_box[1]-0.5)
+    if use_geo:
+        inps.extent = (inps.geo_box[0], inps.geo_box[2],
+                       inps.geo_box[3], inps.geo_box[1])  # (W, E, S, N)
+    else:
+        inps.extent = (inps.pix_box[0]-0.5, inps.pix_box[2]-0.5,
+                       inps.pix_box[3]-0.5, inps.pix_box[1]-0.5)
+
     im = ax.imshow(data, cmap=inps.colormap, vmin=vlim[0], vmax=vlim[1],
                    interpolation=inps.interpolation, alpha=inps.transparency,
                    extent=inps.extent, zorder=1)
 
     # Plot Seed Point
     if inps.disp_ref_pixel:
-        ref_y, ref_x = None, None
-        if inps.ref_yx:
-            ref_y, ref_x = inps.ref_yx[0], inps.ref_yx[1]
-        elif 'REF_Y' in metadata.keys():
-            ref_y, ref_x = int(metadata['REF_Y']), int(metadata['REF_X'])
+        if use_geo and inps.ref_lalo:
+            ax.plot(inps.ref_lalo[1], inps.ref_lalo[0],
+                    inps.ref_marker, ms=inps.ref_marker_size)
+        else:
+            ref_y, ref_x = None, None
+            if inps.ref_yx:
+                ref_y, ref_x = inps.ref_yx[0], inps.ref_yx[1]
+            elif 'REF_Y' in metadata.keys():
+                ref_y, ref_x = int(metadata['REF_Y']), int(metadata['REF_X'])
 
-        if ref_y and ref_x:
-            ax.plot(ref_x, ref_y, inps.ref_marker, ms=inps.ref_marker_size)
+            if ref_y and ref_x:
+                ax.plot(ref_x, ref_y, inps.ref_marker, ms=inps.ref_marker_size)
 
     ax.set_xlim(inps.extent[0:2])
     ax.set_ylim(inps.extent[2:4])
@@ -1276,9 +1351,35 @@ def plot_subplot4figure(i, inps, ax, data, metadata):
     if not inps.disp_tick or inps.fig_row_num * inps.fig_col_num > 10:
         ax.get_xaxis().set_ticks([])
         ax.get_yaxis().set_ticks([])
+    elif use_geo and inps.coord_unit.startswith('meter'):
+        def _utm_fmt(val, pos):
+            if abs(val) >= 1000 and val % 1000 == 0:
+                return f'{int(val // 1000)}$^{{000}}$'
+            return f'{int(round(val))}'
+
+        def _utm_step(span):
+            for step in (1000, 2000, 5000, 10000, 20000, 50000, 100000):
+                if span / step <= 6:
+                    return step
+            return 100000
+
+        x_step = _utm_step(abs(inps.geo_box[2] - inps.geo_box[0]))
+        y_step = _utm_step(abs(inps.geo_box[1] - inps.geo_box[3]))
+
+        fmt = FuncFormatter(_utm_fmt)
+        ax.xaxis.set_major_locator(MultipleLocator(x_step))
+        ax.yaxis.set_major_locator(MultipleLocator(y_step))
+        ax.xaxis.set_major_formatter(fmt)
+        ax.yaxis.set_major_formatter(fmt)
+        ax.set_xlabel('Easting (m)', fontsize=inps.font_size)
+        if i % inps.fig_col_num == 0:
+            ax.set_ylabel('Northing (m)', fontsize=inps.font_size)
+        ax.tick_params(labelsize=inps.font_size)
 
     # status bar
     def format_coord(x, y):
+        if use_geo:
+            return f'E={x:.1f}, N={y:.1f}, v ='
         return f'x={x:.1f}, y={y:.1f}, v ='
     ax.format_coord = format_coord
 
@@ -1452,6 +1553,7 @@ def plot_figure(j, inps, metadata):
             fig.subplots_adjust(right=0.93)
             cax = fig.add_axes([0.94, (1.0-cbar_length)/2, 0.005, cbar_length])
             inps, cbar = pp.plot_colorbar(inps, im, cax)
+        _set_pi_cbar_ticks(cbar, inps)
 
     else:
         adjust_subplots_layout(fig, inps)

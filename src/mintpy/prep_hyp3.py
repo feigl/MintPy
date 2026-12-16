@@ -4,7 +4,12 @@
 # Author: Forrest Williams, Zhang Yunjun, Mar 2021         #
 ############################################################
 
+# modified 20261216 By Kurt Feigl   
+""" 
+Modify to support wrapped_phase.tif files returned by ASF HyP3.  
+This is a new product type that is not in the original MintPy prep_hyp3.py code.
 
+ """
 import datetime as dt
 import os
 import re
@@ -188,7 +193,7 @@ def prep_hyp3(inps):
 
     # for each filename, generate metadata rsc file
     for fname in inps.file:
-        is_ifg = any([x in fname for x in ['unw_phase','corr']])
+        is_ifg = any([x in fname for x in ['unw_phase','corr','wrapped_phase']])
         meta = readfile.read_gdal_vrt(fname)
         meta = add_hyp3_metadata(fname, meta, is_ifg=is_ifg)
 

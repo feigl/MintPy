@@ -640,6 +640,7 @@ def plot_network(ax, date12List, dateList, pbaseList, p_dict={}, date12List_drop
     pbase12 = np.zeros(ifgram_num)
     tbase12 = np.zeros(ifgram_num)
     for i in range(ifgram_num):
+        print(f'processing interferogram {i+1} of {ifgram_num}: {date12List[i]}', end='\r')
         m_date, s_date = date12List[i].split('_')
         m_idx = dateList.index(m_date)
         s_idx = dateList.index(s_date)

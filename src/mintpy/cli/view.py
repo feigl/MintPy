@@ -7,6 +7,13 @@
 # Recommend import:
 #   from mintpy.cli import view
 
+# modified 20261216 By Kurt Feigl
+"""
+Modify to plot wrappedPhase data sets in MintPy.
+Distinguish between 'wrapPhase' and 'unwrapPhase' datsets.
+For geocoded data sets, use UTM coordinates in meters with superscripted 000 on
+the axes labels. For example, 500000 m is labeled as 500^{000} m
+"""
 
 import os
 import sys

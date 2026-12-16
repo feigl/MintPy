@@ -479,46 +479,108 @@ def threshold_perp_baseline(date12_list, date_list, pbase_list, pbase_max, pbase
     return date12_list_out
 
 
-def threshold_temporal_baseline(date12_list, btemp_max, keep_seasonal=True, btemp_min=0.0):
-    """Remove pairs/interferograms out of min/max/seasonal temporal baseline limits
+# def threshold_temporal_baseline(date12_list, btemp_max, keep_seasonal=True, btemp_min=0.0):
+#     """Remove pairs/interferograms out of min/max/seasonal temporal baseline limits
+#     Inputs:
+#         date12_list : list of string for date12 in YYMMDD-YYMMDD or YYYYMMDD_YYYYMMDD format
+#         btemp_max   : float, maximum temporal baseline
+#         btemp_min   : float, minimum temporal baseline
+#         keep_seasonal : keep interferograms with seasonal temporal baseline
+#     Output:
+#         date12_list_out : list of string for date12
+#     Example:
+#         date12_list = threshold_temporal_baseline(date12_list, 200)
+#         date12_list = threshold_temporal_baseline(date12_list, 200, False)
+#     """
+#     if not date12_list:
+#         return []
+
+#     # Get date list and tbase list
+#     delimiter = [i for i in ['-', '_'] if i in date12_list[0]][0]
+#     m_dates = [date12.split(delimiter)[0] for date12 in date12_list]
+#     s_dates = [date12.split(delimiter)[1] for date12 in date12_list]
+#     date_list = sorted(list(set(m_dates + s_dates)))
+#     tbase_list = ptime.date_list2tbase(date_list)[0]
+
+#     # Threshold
+#     date12_list_out = []
+#     for date12 in date12_list:
+#         date1, date2 = date12.split(delimiter)
+#         tbase1 = tbase_list[date_list.index(date1)]
+#         tbase2 = tbase_list[date_list.index(date2)]
+#         tbase = int(abs(tbase2 - tbase1))
+
+#         if btemp_min <= tbase <= btemp_max:
+#             date12_list_out.append(date12)
+
+#         elif keep_seasonal and tbase/30 in [11, 12]:
+#             date12_list_out.append(date12)
+
+#     return date12_list_out
+
+
+
+def threshold_temporal_baseline(
+    date12_list, btemp_max, keep_seasonal=True, btemp_min=0.0
+):
+    """Remove pairs/interferograms out of min/max/seasonal temporal baseline limits,
+
+    and normalize output pairs to YYYYMMDD_YYYYMMDD format.
+
     Inputs:
-        date12_list : list of string for date12 in YYMMDD-YYMMDD or YYYYMMDD_YYYYMMDD format
+        date12_list : list of string for date12 in YYMMDD-YYMMDD,
+          YYMMDD_YYMMDD, or YYYYMMDD_YYYYMMDD format
         btemp_max   : float, maximum temporal baseline
         btemp_min   : float, minimum temporal baseline
         keep_seasonal : keep interferograms with seasonal temporal baseline
     Output:
-        date12_list_out : list of string for date12
-    Example:
-        date12_list = threshold_temporal_baseline(date12_list, 200)
-        date12_list = threshold_temporal_baseline(date12_list, 200, False)
+        date12_list_out : list of string for date12 in YYYYMMDD_YYYYMMDD format
     """
     if not date12_list:
         return []
 
-    # Get date list and tbase list
-    delimiter = [i for i in ['-', '_'] if i in date12_list[0]][0]
-    m_dates = [date12.split(delimiter)[0] for date12 in date12_list]
-    s_dates = [date12.split(delimiter)[1] for date12 in date12_list]
-    date_list = sorted(list(set(m_dates + s_dates)))
-    tbase_list = ptime.date_list2tbase(date_list)[0]
+    # Identify delimiter ('-' or '_')
+    delimiter = [i for i in ["-", "_"] if i in date12_list[0]][0]
 
-    # Threshold
-    date12_list_out = []
+    # Normalize input dates to 8-digit YYYYMMDD strings
+    normalized_pairs = []
+    m_dates, s_dates = [], []
+
     for date12 in date12_list:
-        date1, date2 = date12.split(delimiter)
-        tbase1 = tbase_list[date_list.index(date1)]
-        tbase2 = tbase_list[date_list.index(date2)]
+        d1, d2 = date12.split(delimiter)
+
+        # Expand 6-digit YYMMDD to 8-digit YYYYMMDD
+        if len(d1) == 6:
+            d1 = ("20" if int(d1[:2]) < 50 else "19") + d1
+        if len(d2) == 6:
+            d2 = ("20" if int(d2[:2]) < 50 else "19") + d2
+
+        normalized_pairs.append((d1, d2, f"{d1}_{d2}"))
+        m_dates.append(d1)
+        s_dates.append(d2)
+
+    # Build unique sorted date list
+    date_list_raw = sorted(list(set(m_dates + s_dates)))
+    dates_obj = ptime.date_list2vector(date_list_raw)[0]
+    date_list = [d.strftime("%Y%m%d") for d in dates_obj]
+
+    # Compute temporal baselines in days
+    tbase_list = [(d - dates_obj[0]).days for d in dates_obj]
+
+    # Filter and format pairs
+    date12_list_out = []
+    for d1, d2, formatted_pair in normalized_pairs:
+        tbase1 = tbase_list[date_list.index(d1)]
+        tbase2 = tbase_list[date_list.index(d2)]
         tbase = int(abs(tbase2 - tbase1))
 
         if btemp_min <= tbase <= btemp_max:
-            date12_list_out.append(date12)
+            date12_list_out.append(formatted_pair)
 
-        elif keep_seasonal and tbase/30 in [11, 12]:
-            date12_list_out.append(date12)
+        elif keep_seasonal and (11 <= (tbase / 30.0) <= 12):
+            date12_list_out.append(formatted_pair)
 
     return date12_list_out
-
-
 def coherence_matrix(date12_list, coh_list, diag_value=np.nan, fill_triangle='both', date_list=None):
     """Return coherence matrix based on input date12 list and their coherence.
 
@@ -613,6 +675,8 @@ def pair_merge(pairs1, pairs2):
     return pairs
 
 
+
+
 def select_pairs_all(date_list, date_format='YYMMDD'):
     """Select All Possible Pairs/Interferograms
     Input : date_list   - list of date in YYMMDD/YYYYMMDD format
@@ -625,6 +689,8 @@ def select_pairs_all(date_list, date_format='YYMMDD'):
     date6_list = ptime.yymmdd(date8_list)
     date12_list = list(itertools.combinations(date6_list, 2))
     date12_list = [date12[0]+'-'+date12[1] for date12 in date12_list]
+
+
     if date_format == 'YYYYMMDD':
         date12_list = ptime.yyyymmdd_date12(date12_list)
     return date12_list
